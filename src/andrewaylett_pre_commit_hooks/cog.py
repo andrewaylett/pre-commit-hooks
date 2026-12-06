@@ -68,8 +68,10 @@ def run_cog_on_files(files: set[str]) -> bool:
     cog_instance.options.hash_output = True  # -c: checksum
     cog_instance.options.verbosity = 3
 
-    # Add imports to globals (equivalent to -p option)
-    cog_instance.options.defines = {
+    # Add imports to globals (equivalent to -p option). Cog copies `defines`
+    # straight into the globals its snippets run with, so modules work, but it
+    # annotates them as `dict[str, str]` since it expects them from `-D`.
+    cog_instance.options.defines = {  # ty: ignore[invalid-assignment]
         "subprocess": __import__("subprocess"),
         "sp": __import__("subprocess"),
         "re": __import__("re"),
