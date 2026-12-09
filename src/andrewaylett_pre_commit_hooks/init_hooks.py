@@ -34,7 +34,7 @@ DEFAULT_REPO_VERSIONS = {
     "https://github.com/editorconfig-checker/editorconfig-checker.python": "3.11.1",
     "https://github.com/python-jsonschema/check-jsonschema": "0.40.0",
     "https://github.com/andrewaylett/pre-commit-hooks": "v0.9.0",
-    "https://github.com/renovatebot/pre-commit-hooks": "45.24.1",
+    "https://github.com/renovatebot/pre-commit-hooks": "45.25.2",
     "https://github.com/zizmorcore/zizmor-pre-commit": "v1.33.1",
 }
 
