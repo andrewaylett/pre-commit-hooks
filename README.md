@@ -94,7 +94,8 @@ along with their support files.
   * editorconfig-checker
   * init-hooks
   * If `.github/workflows` directory exists:
-    * jactionlint (an existing actionlint configuration is migrated to it)
+    * arbitre, as a local hook (an existing actionlint or jactionlint
+      configuration is migrated to it)
     * check-github-workflows
   * If `renovate.json` file exists:
     * check-renovate

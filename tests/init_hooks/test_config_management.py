@@ -6,8 +6,10 @@ import pytest
 import yaml
 
 from andrewaylett_pre_commit_hooks.init_hooks import (
+    ARBITRE_HOOK,
     DEFAULT_HOOKS,
     GITHUB_ACTIONS_HOOKS,
+    OLD_ACTIONS_LINTER_REPOS,
     RENOVATE_HOOKS,
     ensure_pre_commit_config,
 )
@@ -372,38 +374,40 @@ def test_renovate_hooks_without_renovate_json(temp_dir, empty_pre_commit_config)
                 )
 
 
-def test_actionlint_migrated_to_jactionlint(temp_dir):
-    """An existing actionlint configuration is replaced by jactionlint."""
-    from andrewaylett_pre_commit_hooks.init_hooks import (
-        ACTIONLINT_REPO,
-        DEFAULT_REPO_VERSIONS,
-        JACTIONLINT_REPO,
-    )
-
+@pytest.mark.parametrize("old_repo", OLD_ACTIONS_LINTER_REPOS)
+def test_old_actions_linter_migrated_to_arbitre(temp_dir, old_repo):
+    """An older linter is replaced by the local arbitre hook, keeping options."""
     file_path = Path(temp_dir) / ".pre-commit-config.yaml"
     file_path.write_text(
-        f"repos:\n- repo: {ACTIONLINT_REPO}\n  rev: v1.7.0\n  hooks:\n"
-        "  - id: actionlint\n"
+        f"repos:\n- repo: {old_repo}\n  rev: v1.7.0\n  hooks:\n"
+        "  - id: jactionlint\n    exclude: ^vendored/\n"
     )
     Path(".github/workflows").mkdir(parents=True)
 
     ensure_pre_commit_config(str(file_path))
 
     repos = yaml.safe_load(file_path.read_text())["repos"]
-    assert not [r for r in repos if r["repo"] == ACTIONLINT_REPO]
-    (new,) = [r for r in repos if r["repo"] == JACTIONLINT_REPO]
-    assert new["rev"] == DEFAULT_REPO_VERSIONS[JACTIONLINT_REPO]
-    assert [h["id"] for h in new["hooks"]] == ["jactionlint"]
+    assert not [r for r in repos if r["repo"] == old_repo]
+    (local,) = [r for r in repos if r["repo"] == "local"]
+    assert "rev" not in local
+    assert local["hooks"] == [{**ARBITRE_HOOK, "exclude": "^vendored/"}]
 
 
-def test_jactionlint_added_when_neither_present(temp_dir):
-    """jactionlint is installed if no actionlint variant is configured."""
-    from andrewaylett_pre_commit_hooks.init_hooks import JACTIONLINT_REPO
-
+def test_arbitre_added_once(temp_dir):
+    """arbitre is added if absent, and not again, among several local repos."""
     file_path = Path(temp_dir) / ".pre-commit-config.yaml"
+    file_path.write_text(
+        "repos:\n"
+        "- repo: local\n  hooks:\n  - id: one\n"
+        "- repo: local\n  hooks:\n  - id: two\n"
+    )
     Path(".github/workflows").mkdir(parents=True)
 
     ensure_pre_commit_config(str(file_path))
+    first = file_path.read_text()
+    ensure_pre_commit_config(str(file_path))
 
-    repos = yaml.safe_load(file_path.read_text())["repos"]
-    assert any(r["repo"] == JACTIONLINT_REPO for r in repos)
+    assert file_path.read_text() == first
+    repos = yaml.safe_load(first)["repos"]
+    ids = [h["id"] for r in repos if r["repo"] == "local" for h in r["hooks"]]
+    assert ids == ["one", "arbitre", "two"]

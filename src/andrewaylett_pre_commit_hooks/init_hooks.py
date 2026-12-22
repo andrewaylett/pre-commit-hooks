@@ -1,6 +1,6 @@
 import os
 import sys
-from typing import Any, NotRequired, TypeAlias, TypedDict
+from typing import Any, NotRequired, TypeAlias, TypedDict, cast
 
 from ruamel.yaml import YAML
 
@@ -11,26 +11,48 @@ class PreCommitHook(TypedDict):
     id: str
     args: NotRequired[list[str]]
     stages: NotRequired[list[str]]
+    name: NotRequired[str]
+    entry: NotRequired[str]
+    language: NotRequired[str]
+    additional_dependencies: NotRequired[list[str]]
+    types: NotRequired[list[str]]
+    files: NotRequired[str]
 
 
 class PreCommitRepo(TypedDict):
     repo: str
-    rev: str
+    rev: NotRequired[str]
     hooks: NotRequired[list[PreCommitHook]]
 
 
 HookDict: TypeAlias = dict[str, list[str | PreCommitHook]]
 
 
-# actionlint is effectively unmaintained: jactionlint is an active replacement.
-ACTIONLINT_REPO = "https://github.com/rhysd/actionlint"
-JACTIONLINT_REPO = "https://github.com/jdx/jactionlint"
+# actionlint is effectively unmaintained: arbitre (formerly jactionlint) is an active
+# replacement.  Since v3 it publishes no pre-commit hooks, so it is installed from
+# PyPI by a repository-local hook, and configurations naming these are migrated.
+OLD_ACTIONS_LINTER_REPOS = [
+    "https://github.com/rhysd/actionlint",
+    "https://github.com/jdx/jactionlint",
+    "https://github.com/jdx/arbitre",
+]
+
+ARBITRE_HOOK = PreCommitHook(
+    id="arbitre",
+    name="Lint GitHub Actions files",
+    entry="arbitre",
+    # The actionlint checks and bug detectors, without arbitre's policy rules
+    args=["--profile=correctness"],
+    language="python",
+    additional_dependencies=["arbitre==3.1.0"],
+    types=["yaml"],
+    files=r"^(\.github/workflows/|\.github/dependabot\.ya?ml$|(.*/)?action\.ya?ml$)",
+)
 
 # Default versions for repositories
 DEFAULT_REPO_VERSIONS = {
     "https://github.com/pre-commit/pre-commit-hooks": "v6.0.0",
     "https://github.com/google/yamlfmt": "v0.21.0",
-    "https://github.com/jdx/arbitre": "v3.0.0",
     "https://github.com/editorconfig-checker/editorconfig-checker.python": "3.11.1",
     "https://github.com/python-jsonschema/check-jsonschema": "0.40.0",
     "https://github.com/andrewaylett/pre-commit-hooks": "v0.9.0",
@@ -65,9 +87,6 @@ DEFAULT_HOOKS: HookDict = {
 
 # Hooks that should be enabled only if .github/workflows directory exists
 GITHUB_ACTIONS_HOOKS: HookDict = {
-    JACTIONLINT_REPO: [
-        "jactionlint",
-    ],
     "https://github.com/zizmorcore/zizmor-pre-commit": [
         PreCommitHook(id="zizmor", args=["--no-progress", "--fix=all"]),
     ],
@@ -291,34 +310,49 @@ def add_hooks_to_repos(
     return mutated
 
 
-def migrate_actionlint(
-    repos: list[PreCommitRepo], existing_repos: dict[str, PreCommitRepo]
-) -> bool:
-    """Replace actionlint with jactionlint, keeping any other configuration.
+def ensure_arbitre(repos: list[PreCommitRepo]) -> bool:
+    """Lint GitHub Actions with a local arbitre hook, replacing older linters.
 
-    Hook ids map directly (actionlint, actionlint-docker, ...) onto their
-    jactionlint equivalents.  If jactionlint is already configured we just
-    drop the old repository rather than ending up with two linters.
+    Options set on a replaced hook (``args``, ``exclude`` and so on) are kept.
 
     Returns:
         True if the repos list was mutated, False otherwise
     """
-    old = existing_repos.get(ACTIONLINT_REPO)
-    if old is None:
+    old_repos = [r for r in repos if r.get("repo") in OLD_ACTIONS_LINTER_REPOS]
+    local_repos = [r for r in repos if r.get("repo") == "local"]
+    configured = any(
+        hook.get("id") == ARBITRE_HOOK["id"]
+        for repo in local_repos
+        for hook in repo.get("hooks", [])
+    )
+    if configured and not old_repos:
         return False
 
-    logger.info(f"Migrating {ACTIONLINT_REPO} to {JACTIONLINT_REPO}")
-    new = existing_repos.get(JACTIONLINT_REPO)
-    if new is None:
-        old["repo"] = JACTIONLINT_REPO
-        old["rev"] = DEFAULT_REPO_VERSIONS[JACTIONLINT_REPO]
-        for hook in old.get("hooks", []):
-            if hook.get("id", "").startswith("actionlint"):
-                hook["id"] = "j" + hook["id"]
-        existing_repos[JACTIONLINT_REPO] = old
-    else:
+    if not configured:
+        hook = ARBITRE_HOOK.copy()
+        for old in old_repos:
+            logger.info(f"Migrating {old['repo']} to a local arbitre hook")
+            for old_hook in old.get("hooks", []):
+                options = {
+                    key: value
+                    for key, value in old_hook.items()
+                    if key not in ("id", "name", "entry", "language")
+                }
+                hook.update(cast(PreCommitHook, options))
+
+        if old_repos:
+            # Take the old linter's place in the file
+            repos.insert(
+                repos.index(old_repos[0]), PreCommitRepo(repo="local", hooks=[hook])
+            )
+        elif local_repos:
+            local_repos[0].setdefault("hooks", []).append(hook)
+        else:
+            logger.info("Adding a local arbitre hook")
+            repos.append(PreCommitRepo(repo="local", hooks=[hook]))
+
+    for old in old_repos:
         repos.remove(old)
-    del existing_repos[ACTIONLINT_REPO]
     return True
 
 
@@ -355,13 +389,12 @@ def ensure_pre_commit_config(config_path: str) -> bool:
         # Track mutations
         mutated = False
 
-        mutated = migrate_actionlint(repos, existing_repos) or mutated
-
         # Add missing repositories and hooks from DEFAULT_HOOKS
         mutated = add_hooks_to_repos(repos, existing_repos, DEFAULT_HOOKS) or mutated
 
         # Add GitHub Actions hooks if .github/workflows directory exists
         if os.path.exists(".github/workflows"):
+            mutated = ensure_arbitre(repos) or mutated
             mutated = (
                 add_hooks_to_repos(
                     repos, existing_repos, GITHUB_ACTIONS_HOOKS, "GitHub Actions"
