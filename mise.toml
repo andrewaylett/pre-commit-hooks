@@ -1,6 +1,6 @@
 [tools]
 shellcheck = { version = "0.12.0", lazy = true }
-jactionlint = { version = "3.1.0", lazy = true }
+arbitre = { version = "3.1.0", lazy = true }
 uv = "0.14.0"
 
 [env]
