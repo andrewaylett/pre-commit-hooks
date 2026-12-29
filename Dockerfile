@@ -1,4 +1,4 @@
-FROM docker.io/rust:1.100.1-slim@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e
+FROM docker.io/rust:1.101.0-slim@sha256:a0a889b16d00a64526373e9066a2b276b9ed8d4ca2c9e0c9607dbfeaab4db411
 
 RUN rustup component add clippy rustfmt
 
